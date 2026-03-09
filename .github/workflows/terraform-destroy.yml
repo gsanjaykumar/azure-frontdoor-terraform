@@ -1,0 +1,127 @@
+# ─────────────────────────────────────────────────────────────
+# Destroy Workflow: Terraform Destroy
+# Triggers: Manual only (workflow_dispatch)
+#
+# Safety: Requires typing "destroy" to confirm
+# Use this to tear down all Azure resources cleanly.
+# ─────────────────────────────────────────────────────────────
+
+name: "Terraform Destroy — Manual Only"
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_destroy:
+        description: "⚠️ Type 'destroy' to confirm deletion of ALL resources"
+        required: true
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.7.0"
+  WORKING_DIR: "."
+
+jobs:
+  terraform-destroy:
+    name: "Destroy Infrastructure"
+    runs-on: ubuntu-latest
+    environment: production
+    if: github.event.inputs.confirm_destroy == 'destroy'
+    defaults:
+      run:
+        working-directory: ${{ env.WORKING_DIR }}
+
+    steps:
+      # ── 1. Safety Check ───────────────────────────────────────
+      - name: Confirm Destroy Input
+        run: |
+          if [ "${{ github.event.inputs.confirm_destroy }}" != "destroy" ]; then
+            echo "❌ Destroy cancelled - you must type 'destroy' to confirm"
+            exit 1
+          fi
+          echo "⚠️ Destroy confirmed by ${{ github.actor }}"
+
+      # ── 2. Checkout ───────────────────────────────────────────
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ── 3. Setup Terraform ────────────────────────────────────
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      # ── 4. Azure CLI Login ────────────────────────────────────
+      - name: Setup Azure CLI
+        uses: azure/login@v1
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.ARM_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.ARM_CLIENT_SECRET }}",
+              "subscriptionId": "${{ secrets.ARM_SUBSCRIPTION_ID }}",
+              "tenantId": "${{ secrets.ARM_TENANT_ID }}"
+            }
+
+      # ── 5. Create tfvars ──────────────────────────────────────
+      - name: Create terraform.tfvars
+        run: |
+          cat > terraform.tfvars << EOF
+          project_name             = "frontdoor-demo"
+          environment              = "dev"
+          location                 = "South India"
+          resource_group_name      = "rg-frontdoor-demo"
+          app_service_plan_sku     = "B1"
+          python_version           = "3.12"
+          app_count                = 2
+          front_door_sku           = "Standard_AzureFrontDoor"
+          health_probe_path        = "/health"
+          health_probe_interval    = 60
+          health_probe_method      = "GET"
+          origin_weight            = 50
+          origin_priority          = 1
+          sample_size              = 4
+          successful_samples       = 3
+          latency_sensitivity      = 50
+          domain_name              = "${{ secrets.TF_VAR_DOMAIN_NAME }}"
+          subdomain                = "www"
+          enable_custom_domain     = true
+          enable_waf               = true
+          waf_mode                 = "Prevention"
+          waf_rate_limit_threshold = 100
+          waf_allowed_countries    = ["IN"]
+          log_retention_days       = 30
+          tags = {
+            Project     = "FrontDoor-Demo"
+            Environment = "dev"
+            ManagedBy   = "Terraform"
+            Owner       = "CI-Pipeline"
+          }
+          EOF
+
+      # ── 6. Terraform Init ─────────────────────────────────────
+      - name: Terraform Init
+        run: terraform init
+        env:
+          ARM_CLIENT_ID:       ${{ secrets.ARM_CLIENT_ID }}
+          ARM_CLIENT_SECRET:   ${{ secrets.ARM_CLIENT_SECRET }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          ARM_TENANT_ID:       ${{ secrets.ARM_TENANT_ID }}
+
+      # ── 7. Terraform Destroy ──────────────────────────────────
+      - name: Terraform Destroy
+        run: terraform destroy -auto-approve
+        env:
+          ARM_CLIENT_ID:       ${{ secrets.ARM_CLIENT_ID }}
+          ARM_CLIENT_SECRET:   ${{ secrets.ARM_CLIENT_SECRET }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          ARM_TENANT_ID:       ${{ secrets.ARM_TENANT_ID }}
+
+      # ── 8. Summary ────────────────────────────────────────────
+      - name: Destroy Summary
+        run: |
+          echo "## ✅ Destroy Complete" >> $GITHUB_STEP_SUMMARY
+          echo "All Azure resources have been deleted." >> $GITHUB_STEP_SUMMARY
+          echo "Triggered by: ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY

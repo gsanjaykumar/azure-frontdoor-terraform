@@ -1,0 +1,170 @@
+# ─────────────────────────────────────────────────────────────
+# CI Workflow: Terraform Validate & Plan
+# Triggers: Every Pull Request targeting main branch
+#
+# What it does:
+#   1. terraform fmt     → checks code formatting
+#   2. terraform init    → initializes providers
+#   3. terraform validate → validates syntax
+#   4. terraform plan    → previews changes
+#   5. Posts plan output as PR comment
+#
+# Required GitHub Secrets:
+#   ARM_CLIENT_ID       → Azure Service Principal App ID
+#   ARM_CLIENT_SECRET   → Azure Service Principal Secret
+#   ARM_SUBSCRIPTION_ID → Azure Subscription ID
+#   ARM_TENANT_ID       → Azure Tenant ID
+#   TF_VAR_DOMAIN_NAME  → Your domain name (keeps it out of code)
+# ─────────────────────────────────────────────────────────────
+
+name: "Terraform CI — Validate & Plan"
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "**.tf"
+      - "**.tfvars.example"
+      - "app/**"
+      - ".github/workflows/**"
+
+permissions:
+  contents: read
+  pull-requests: write    # needed to post plan as PR comment
+
+env:
+  TF_VERSION: "1.7.0"
+  WORKING_DIR: "."
+
+jobs:
+  terraform-ci:
+    name: "Validate & Plan"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.WORKING_DIR }}
+
+    steps:
+      # ── 1. Checkout code ──────────────────────────────────────
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ── 2. Setup Terraform ────────────────────────────────────
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      # ── 3. Check formatting ───────────────────────────────────
+      - name: Terraform Format Check
+        id: fmt
+        run: terraform fmt -check -recursive
+        continue-on-error: true   # don't fail pipeline, just report
+
+      # ── 4. Initialize ─────────────────────────────────────────
+      - name: Terraform Init
+        id: init
+        run: terraform init -backend=false   # no backend needed for validate
+        env:
+          ARM_CLIENT_ID:       ${{ secrets.ARM_CLIENT_ID }}
+          ARM_CLIENT_SECRET:   ${{ secrets.ARM_CLIENT_SECRET }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          ARM_TENANT_ID:       ${{ secrets.ARM_TENANT_ID }}
+
+      # ── 5. Validate syntax ────────────────────────────────────
+      - name: Terraform Validate
+        id: validate
+        run: terraform validate -no-color
+
+      # ── 6. Create tfvars for plan ─────────────────────────────
+      - name: Create terraform.tfvars
+        run: |
+          cat > terraform.tfvars << EOF
+          project_name             = "frontdoor-demo"
+          environment              = "dev"
+          location                 = "South India"
+          resource_group_name      = "rg-frontdoor-demo"
+          app_service_plan_sku     = "B1"
+          python_version           = "3.12"
+          app_count                = 2
+          front_door_sku           = "Standard_AzureFrontDoor"
+          health_probe_path        = "/health"
+          health_probe_interval    = 60
+          health_probe_method      = "GET"
+          origin_weight            = 50
+          origin_priority          = 1
+          sample_size              = 4
+          successful_samples       = 3
+          latency_sensitivity      = 50
+          domain_name              = "${{ secrets.TF_VAR_DOMAIN_NAME }}"
+          subdomain                = "www"
+          enable_custom_domain     = true
+          enable_waf               = true
+          waf_mode                 = "Detection"
+          waf_rate_limit_threshold = 100
+          waf_allowed_countries    = ["IN"]
+          log_retention_days       = 30
+          tags = {
+            Project     = "FrontDoor-Demo"
+            Environment = "dev"
+            ManagedBy   = "Terraform"
+            Owner       = "CI-Pipeline"
+          }
+          EOF
+
+      # ── 7. Terraform Plan ─────────────────────────────────────
+      - name: Terraform Plan
+        id: plan
+        run: terraform plan -no-color -out=tfplan 2>&1 | tee plan_output.txt
+        env:
+          ARM_CLIENT_ID:       ${{ secrets.ARM_CLIENT_ID }}
+          ARM_CLIENT_SECRET:   ${{ secrets.ARM_CLIENT_SECRET }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          ARM_TENANT_ID:       ${{ secrets.ARM_TENANT_ID }}
+        continue-on-error: true
+
+      # ── 8. Post Plan as PR Comment ────────────────────────────
+      - name: Post Plan to PR
+        uses: actions/github-script@v7
+        if: github.event_name == 'pull_request'
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const planOutput = fs.readFileSync('plan_output.txt', 'utf8');
+            const maxLength = 65000;
+            const truncated = planOutput.length > maxLength
+              ? planOutput.substring(0, maxLength) + '\n\n... (truncated)'
+              : planOutput;
+
+            const output = `## Terraform Plan Results 🔍
+
+            | Step | Status |
+            |------|--------|
+            | 🖌 Format | \`${{ steps.fmt.outcome }}\` |
+            | ⚙️ Init   | \`${{ steps.init.outcome }}\` |
+            | ✅ Validate | \`${{ steps.validate.outcome }}\` |
+            | 📋 Plan  | \`${{ steps.plan.outcome }}\` |
+
+            <details><summary>Show Full Plan Output</summary>
+
+            \`\`\`terraform
+            ${truncated}
+            \`\`\`
+
+            </details>
+
+            *Pushed by @${{ github.actor }} | Workflow: \`${{ github.workflow }}\`*`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: output
+            });
+
+      # ── 9. Fail if plan failed ────────────────────────────────
+      - name: Check Plan Status
+        if: steps.plan.outcome == 'failure'
+        run: exit 1

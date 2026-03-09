@@ -1,0 +1,151 @@
+# ─────────────────────────────────────────────────────────────
+# CD Workflow: Terraform Apply
+# Triggers: Every merge/push to main branch
+#
+# What it does:
+#   1. terraform init    → initializes providers
+#   2. terraform plan    → previews changes
+#   3. terraform apply   → deploys infrastructure
+#   4. Posts apply output as job summary
+#
+# Required GitHub Secrets (same as CI):
+#   ARM_CLIENT_ID       → Azure Service Principal App ID
+#   ARM_CLIENT_SECRET   → Azure Service Principal Secret
+#   ARM_SUBSCRIPTION_ID → Azure Subscription ID
+#   ARM_TENANT_ID       → Azure Tenant ID
+#   TF_VAR_DOMAIN_NAME  → Your domain name
+# ─────────────────────────────────────────────────────────────
+
+name: "Terraform CD — Apply"
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "**.tf"
+      - "app/**"
+
+  # Allow manual trigger from GitHub Actions UI
+  workflow_dispatch:
+    inputs:
+      confirm_apply:
+        description: "Type 'apply' to confirm deployment"
+        required: true
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.7.0"
+  WORKING_DIR: "."
+
+jobs:
+  terraform-apply:
+    name: "Deploy Infrastructure"
+    runs-on: ubuntu-latest
+    environment: production      # requires manual approval in GitHub Environments
+    defaults:
+      run:
+        working-directory: ${{ env.WORKING_DIR }}
+
+    steps:
+      # ── 1. Checkout ───────────────────────────────────────────
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ── 2. Setup Terraform ────────────────────────────────────
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      # ── 3. Setup Azure CLI ────────────────────────────────────
+      - name: Setup Azure CLI
+        uses: azure/login@v1
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.ARM_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.ARM_CLIENT_SECRET }}",
+              "subscriptionId": "${{ secrets.ARM_SUBSCRIPTION_ID }}",
+              "tenantId": "${{ secrets.ARM_TENANT_ID }}"
+            }
+
+      # ── 4. Create tfvars ──────────────────────────────────────
+      - name: Create terraform.tfvars
+        run: |
+          cat > terraform.tfvars << EOF
+          project_name             = "frontdoor-demo"
+          environment              = "dev"
+          location                 = "South India"
+          resource_group_name      = "rg-frontdoor-demo"
+          app_service_plan_sku     = "B1"
+          python_version           = "3.12"
+          app_count                = 2
+          front_door_sku           = "Standard_AzureFrontDoor"
+          health_probe_path        = "/health"
+          health_probe_interval    = 60
+          health_probe_method      = "GET"
+          origin_weight            = 50
+          origin_priority          = 1
+          sample_size              = 4
+          successful_samples       = 3
+          latency_sensitivity      = 50
+          domain_name              = "${{ secrets.TF_VAR_DOMAIN_NAME }}"
+          subdomain                = "www"
+          enable_custom_domain     = true
+          enable_waf               = true
+          waf_mode                 = "Prevention"
+          waf_rate_limit_threshold = 100
+          waf_allowed_countries    = ["IN"]
+          log_retention_days       = 30
+          tags = {
+            Project     = "FrontDoor-Demo"
+            Environment = "dev"
+            ManagedBy   = "Terraform"
+            Owner       = "CI-Pipeline"
+          }
+          EOF
+
+      # ── 5. Terraform Init ─────────────────────────────────────
+      - name: Terraform Init
+        run: terraform init
+        env:
+          ARM_CLIENT_ID:       ${{ secrets.ARM_CLIENT_ID }}
+          ARM_CLIENT_SECRET:   ${{ secrets.ARM_CLIENT_SECRET }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          ARM_TENANT_ID:       ${{ secrets.ARM_TENANT_ID }}
+
+      # ── 6. Terraform Plan ─────────────────────────────────────
+      - name: Terraform Plan
+        run: terraform plan -no-color -out=tfplan
+        env:
+          ARM_CLIENT_ID:       ${{ secrets.ARM_CLIENT_ID }}
+          ARM_CLIENT_SECRET:   ${{ secrets.ARM_CLIENT_SECRET }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          ARM_TENANT_ID:       ${{ secrets.ARM_TENANT_ID }}
+
+      # ── 7. Terraform Apply ────────────────────────────────────
+      - name: Terraform Apply
+        run: terraform apply -auto-approve tfplan
+        env:
+          ARM_CLIENT_ID:       ${{ secrets.ARM_CLIENT_ID }}
+          ARM_CLIENT_SECRET:   ${{ secrets.ARM_CLIENT_SECRET }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          ARM_TENANT_ID:       ${{ secrets.ARM_TENANT_ID }}
+
+      # ── 8. Show Outputs ───────────────────────────────────────
+      - name: Terraform Output
+        run: |
+          echo "## Deployment Complete! 🚀" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          terraform output deployment_summary >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+        env:
+          ARM_CLIENT_ID:       ${{ secrets.ARM_CLIENT_ID }}
+          ARM_CLIENT_SECRET:   ${{ secrets.ARM_CLIENT_SECRET }}
+          ARM_SUBSCRIPTION_ID: ${{ secrets.ARM_SUBSCRIPTION_ID }}
+          ARM_TENANT_ID:       ${{ secrets.ARM_TENANT_ID }}
