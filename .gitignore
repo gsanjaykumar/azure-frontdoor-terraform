@@ -1,0 +1,47 @@
+# ─── Terraform State ─────────────────────────────────────────
+# NEVER commit state files - they contain sensitive data (secrets, IPs, tokens)
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+
+# ─── Terraform Working Directory ─────────────────────────────
+# Contains downloaded providers (100MB+) and compiled artifacts
+.terraform/
+.terraform.lock.hcl
+
+# ─── Sensitive Variable Files ────────────────────────────────
+# terraform.tfvars may contain real domain names, secrets, subscription IDs
+# Use terraform.tfvars.example as a safe template instead
+terraform.tfvars
+*.auto.tfvars
+
+# ─── Build Artifacts ─────────────────────────────────────────
+*.zip
+*.msi
+*.exe
+
+# ─── Crash & Debug Logs ──────────────────────────────────────
+crash.log
+crash.*.log
+*.tfplan
+
+# ─── Override Files ──────────────────────────────────────────
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# ─── OS Files ────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ─── IDE Files ───────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ─── Environment Files ───────────────────────────────────────
+.env
+.env.*

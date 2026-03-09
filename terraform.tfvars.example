@@ -1,0 +1,54 @@
+# ─────────────────────────────────────────────────────────────
+# terraform.tfvars.example
+# Copy this file to terraform.tfvars and fill in your values.
+# NEVER commit terraform.tfvars to git (it contains real values)
+# ─────────────────────────────────────────────────────────────
+
+# ─── General ─────────────────────────────────────────────────
+project_name        = "frontdoor-demo"
+environment         = "dev"                  # dev | staging | prod
+location            = "South India"
+resource_group_name = "rg-frontdoor-demo"
+
+tags = {
+  Project     = "FrontDoor-Demo"
+  Environment = "dev"
+  ManagedBy   = "Terraform"
+  Owner       = "your-name-or-email"
+}
+
+# ─── App Service ─────────────────────────────────────────────
+app_service_plan_sku = "B1"       # B1 | B2 | S1 | P1v2
+python_version       = "3.12"     # 3.9 | 3.10 | 3.11 | 3.12
+app_count            = 2          # Number of App Services (1-5)
+
+# ─── Front Door ──────────────────────────────────────────────
+front_door_sku        = "Standard_AzureFrontDoor"   # Standard_AzureFrontDoor | Premium_AzureFrontDoor
+health_probe_path     = "/health"
+health_probe_interval = 60        # seconds: 30 | 60 | 120 | 255
+health_probe_method   = "GET"     # GET | HEAD (use GET - HEAD has issues with App Service)
+
+# ─── Load Balancing ──────────────────────────────────────────
+origin_weight       = 50          # Equal weight for all origins
+origin_priority     = 1           # Same priority = load balanced
+sample_size         = 4           # Evaluate last 4 health probes
+successful_samples  = 3           # Need 3/4 healthy to route traffic
+latency_sensitivity = 50          # ms - origins within 50ms treated equally
+
+# ─── Custom Domain & DNS ─────────────────────────────────────
+domain_name          = "yourdomain.com"   # Your root domain registered at GoDaddy etc.
+subdomain            = "www"              # Results in www.yourdomain.com
+enable_custom_domain = true               # Set false to skip DNS/custom domain
+
+# ─── Service Principal ───────────────────────────────────────
+# Front Door SP App ID - needed for DNS Zone Contributor role
+# Find with: az ad sp list --display-name "Microsoft.Azure.Cdn" --query "[].appId"
+# Default value works for most tenants - change only if needed
+frontdoor_sp_app_id = "ad0e1c7e-6d38-4ba4-9efd-0bc77ba9f037"
+
+# ─── WAF ─────────────────────────────────────────────────────
+enable_waf               = true
+waf_mode                 = "Detection"    # Start with Detection, switch to Prevention after reviewing logs
+waf_rate_limit_threshold = 100            # Max requests per minute per IP
+waf_allowed_countries    = ["IN"]         # Country codes to ALLOW - all others blocked e.g. ["IN", "US", "GB"]
+log_retention_days       = 30             # Days to retain logs in Log Analytics
